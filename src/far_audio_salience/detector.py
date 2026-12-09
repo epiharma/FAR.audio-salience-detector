@@ -1111,6 +1111,9 @@ class AudioSalienceDetector:
                 operation="reconfigure_source",
             )
         ended = self.end_source(old.ref)
+        if ended.refusals:
+            # Finalization did not stop the old epoch; preserve its refusal.
+            return ended
         started = self.start_source(replacement)
         return self._merge(ended, started)
 
