@@ -188,6 +188,37 @@ def test_resource_rollback_and_borrowed_copy(config):
     assert not np.any(state.ring.data[:80])
 
 
+def test_reconfigure_preserves_finalization_refusal_and_allows_retry(config):
+    d, source = setup(
+        config,
+        acoustic=AcousticConfig(max_windows_per_call=3),
+        max_reorder_delay_ns=1_000_000_000,
+    )
+    pending = np.zeros(800, dtype=np.float32)
+    assert d.process(source.chunk(memoryview(pending), first_frame=0)).outcome == (
+        "accepted"
+    )
+    assert d.buffered_sample_count == len(pending)
+    replacement = source.new_session()
+
+    refused = d.reconfigure_source(replacement)
+
+    assert refused.outcome == "refused"
+    assert refused.refusals[0].resource.resource_id == "acoustic_windows_per_call"
+    assert not refused.finalized and not refused.salience
+    assert d.sources == (source,)
+    assert d.buffered_sample_count == len(pending)
+
+    # Finalize smaller intervals under the same limit, then retry with a new epoch.
+    for frontier in range(80, 801, 80):
+        batch = d.advance_watermark(
+            SourceWatermark(source.ref, source.channel_ids, frontier)
+        )
+        assert batch.outcome == "accepted"
+    assert d.reconfigure_source(replacement).outcome == "accepted"
+    assert d.sources == (replacement,)
+
+
 def test_invalid_channel_isolation(config):
     d, s = setup(config, channels=2)
     x = np.zeros((400, 2), dtype=np.float32)
